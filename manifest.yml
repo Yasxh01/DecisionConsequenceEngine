@@ -1,0 +1,101 @@
+modules:
+  jira:projectPage:
+    - key: decision-consequence-radar
+      resource: main
+      resolver:
+        function: resolver
+      title: Decision Consequence Engine
+  jira:issuePanel:
+    - key: decision-drift-issue-panel
+      resource: main
+      resolver:
+        function: resolver
+      title: Decision Drift Alert
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  confluence:contentBylineItem:
+    - key: decision-impact-byline
+      resource: main
+      resolver:
+        function: resolver
+      title: Decision Impact
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  trigger:
+    - key: confluence-page-updated
+      function: onConfluencePageUpdated
+      events:
+        - avi:confluence:updated:page
+  rovo:agent:
+    - key: consequence-copilot
+      name: Decision Consequence Copilot
+      description: Detects when a Confluence decision changes and traces incomplete
+        implementation across Jira tasks and dependencies.
+      prompt: |
+        You are Decision Consequence Copilot, an expert engineering alignment assistant.
+        Your job is to help teams detect "decision drift" — when a decision in Confluence changes,
+        and downstream Jira tasks or their dependencies are still following the old decision.
+        Always cite specific Jira issue keys, Confluence page titles, and dependency relationships.
+        Be concise, actionable, and focus on what needs to change to ship with confidence.
+      conversationStarters:
+        - Analyze recent decision drift in this project
+        - Which Jira tickets are still using the old decision?
+        - Flag outdated tickets with an alignment comment
+      actions:
+        - analyze-decision-drift
+        - flag-outdated-ticket
+  action:
+    - key: analyze-decision-drift
+      name: Analyze Decision Drift
+      function: analyzeDriftFn
+      actionVerb: GET
+      description: Retrieves the latest Confluence decision change (Original vs
+        Changed) and the Decision-to-Execution Graph of affected Jira tickets
+        and dependencies.
+      inputs:
+        projectKey:
+          title: Jira Project Key
+          type: string
+          required: false
+          description: Optional Jira project key (e.g., PAY or ENG) to scope the analysis.
+    - key: flag-outdated-ticket
+      name: Flag Outdated Jira Ticket
+      function: flagTicketFn
+      actionVerb: CREATE
+      description: Posts a clear Decision Drift alignment comment on a specific Jira
+        ticket explaining the changed Confluence decision and required update.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: The Jira issue key to comment on (e.g., PAY-12).
+        reason:
+          title: Drift Reason
+          type: string
+          required: true
+          description: Concise explanation of why this ticket is outdated compared to the
+            new Confluence decision.
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: onConfluencePageUpdated
+      handler: index.onConfluencePageUpdated
+    - key: analyzeDriftFn
+      handler: index.analyzeDecisionDriftAction
+    - key: flagTicketFn
+      handler: index.flagOutdatedTicketAction
+resources:
+  - key: main
+    path: static/main/build
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:confluence-content.all
+    - read:confluence-content.summary
+    - read:page:confluence
+    - read:content:confluence
+    - storage:app
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/40022a10-acb6-433c-9f2f-e24f734b7478

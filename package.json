@@ -1,0 +1,16 @@
+{
+  "name": "decision-consequence-engine",
+  "version": "1.0.0",
+  "description": "Decision Consequence Engine - Detects Confluence decision changes and builds a Decision-to-Execution Graph across Jira tasks and dependencies.",
+  "main": "src/index.js",
+  "license": "MIT",
+  "scripts": {
+    "build:ui": "cd static/main && npm run build",
+    "lint": "forge lint"
+  },
+  "dependencies": {
+    "@forge/api": "^5.0.0",
+    "@forge/kvs": "^1.0.2",
+    "@forge/resolver": "^1.6.1"
+  }
+}
