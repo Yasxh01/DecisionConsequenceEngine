@@ -22,16 +22,41 @@ function getNodeColors(classification) {
   return { fill: '#e3fcef', stroke: '#00875a', text: '#006644' };
 }
 
-function ExecutionGraphSVG({ decision, nodes, edges }) {
-  const displayNodes = nodes.slice(0, 8);
-  const width = 860;
-  const rowHeight = 66;
-  const height = Math.max(220, displayNodes.length * rowHeight + 40);
+function ScoreRing({ score }) {
+  const radius = 24;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (Math.min(100, Math.max(0, score)) / 100) * circumference;
+  const color = score >= 50 ? '#de350b' : score >= 20 ? '#ff8b00' : '#00875a';
 
-  const rootX = 24;
-  const rootY = height / 2 - 28;
+  return (
+    <svg width="60" height="60" viewBox="0 0 60 60">
+      <circle cx="30" cy="30" r={radius} fill="none" stroke="#ebecf0" strokeWidth="6" />
+      <circle
+        cx="30"
+        cy="30"
+        r={radius}
+        fill="none"
+        stroke={color}
+        strokeWidth="6"
+        strokeDasharray={circumference}
+        strokeDashoffset={offset}
+        strokeLinecap="round"
+        transform="rotate(-90 30 30)"
+      />
+    </svg>
+  );
+}
+
+function ExecutionGraphSVG({ decision, nodes, edges, selectedKey, onSelectNode }) {
+  const displayNodes = nodes.slice(0, 8);
+  const width = 880;
+  const rowHeight = 70;
+  const height = Math.max(230, displayNodes.length * rowHeight + 40);
+
+  const rootX = 20;
+  const rootY = height / 2 - 32;
   const nodeX = 330;
-  const depX = 630;
+  const depX = 640;
 
   const dependentKeys = new Set(edges.map((e) => e.to));
   const primaryNodes = displayNodes.filter((n) => !dependentKeys.has(n.key));
@@ -45,6 +70,11 @@ function ExecutionGraphSVG({ decision, nodes, edges }) {
     positions.set(n.key, { x: depX, y: 24 + idx * rowHeight });
   });
 
+  const bezierPath = (x1, y1, x2, y2) => {
+    const cx = (x1 + x2) / 2;
+    return `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`;
+  };
+
   return (
     <div className="graph-wrapper">
       <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
@@ -52,47 +82,54 @@ function ExecutionGraphSVG({ decision, nodes, edges }) {
           <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
             <path d="M0,0 L8,4 L0,8 Z" fill="#8993a4" />
           </marker>
+          <marker id="arrow-amber" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#ff8b00" />
+          </marker>
         </defs>
 
-        {/* Edges from Confluence Decision to primary Jira tasks */}
         {primaryNodes.map((n) => {
           const pos = positions.get(n.key);
           return (
-            <line
+            <path
               key={`root-${n.key}`}
-              x1={rootX + 210}
-              y1={rootY + 28}
-              x2={pos.x}
-              y2={pos.y + 24}
-              stroke="#b3bac5"
-              strokeWidth="1.8"
+              d={bezierPath(rootX + 220, rootY + 32, pos.x, pos.y + 25)}
+              fill="none"
+              stroke="#c1c7d0"
+              strokeWidth="2"
               markerEnd="url(#arrow)"
             />
           );
         })}
 
-        {/* Edges between Jira tasks (dependencies) */}
         {edges.map((e, idx) => {
           const from = positions.get(e.from);
           const to = positions.get(e.to);
           if (!from || !to) return null;
           return (
             <g key={`edge-${idx}`}>
-              <line
-                x1={from.x + 210}
-                y1={from.y + 24}
-                x2={to.x}
-                y2={to.y + 24}
+              <path
+                d={bezierPath(from.x + 215, from.y + 25, to.x, to.y + 25)}
+                fill="none"
                 stroke="#ff8b00"
-                strokeWidth="2"
-                strokeDasharray="4 2"
-                markerEnd="url(#arrow)"
+                strokeWidth="2.2"
+                strokeDasharray="5 3"
+                markerEnd="url(#arrow-amber)"
+              />
+              <rect
+                x={(from.x + 215 + to.x) / 2 - 26}
+                y={(from.y + to.y) / 2 + 12}
+                width="52"
+                height="16"
+                rx="4"
+                fill="#fff"
+                stroke="#ffe380"
               />
               <text
-                x={(from.x + 210 + to.x) / 2}
-                y={(from.y + to.y) / 2 + 18}
+                x={(from.x + 215 + to.x) / 2}
+                y={(from.y + to.y) / 2 + 23}
                 fontSize="10"
-                fill="#5e6c84"
+                fontWeight="600"
+                fill="#974f0c"
                 textAnchor="middle"
               >
                 {e.relation}
@@ -101,47 +138,50 @@ function ExecutionGraphSVG({ decision, nodes, edges }) {
           );
         })}
 
-        {/* Root Confluence Decision Node */}
         <g>
           <rect
             x={rootX}
             y={rootY}
-            width="210"
-            height="56"
-            rx="8"
+            width="220"
+            height="64"
+            rx="10"
             fill="#deebff"
             stroke="#0052cc"
             strokeWidth="2"
           />
-          <text x={rootX + 12} y={rootY + 22} fontSize="11" fontWeight="700" fill="#0747a6">
+          <text x={rootX + 12} y={rootY + 23} fontSize="10" fontWeight="700" fill="#0747a6">
             CONFLUENCE DECISION (v{decision.currentVersion})
           </text>
-          <text x={rootX + 12} y={rootY + 40} fontSize="12" fontWeight="600" fill="#172b4d">
-            {(decision.title || '').slice(0, 26)}
+          <text x={rootX + 12} y={rootY + 44} fontSize="12" fontWeight="700" fill="#172b4d">
+            {(decision.title || '').slice(0, 27)}
           </text>
         </g>
 
-        {/* Jira Task Nodes */}
         {displayNodes.map((n) => {
           const pos = positions.get(n.key);
           if (!pos) return null;
           const colors = getNodeColors(n.classification);
+          const isSelected = selectedKey === n.key;
           return (
-            <g key={n.key}>
+            <g
+              key={n.key}
+              style={{ cursor: 'pointer' }}
+              onClick={() => onSelectNode(n.key === selectedKey ? null : n.key)}
+            >
               <rect
                 x={pos.x}
                 y={pos.y}
-                width="210"
-                height="48"
-                rx="6"
+                width="215"
+                height="50"
+                rx="8"
                 fill={colors.fill}
-                stroke={colors.stroke}
-                strokeWidth="1.8"
+                stroke={isSelected ? '#0052cc' : colors.stroke}
+                strokeWidth={isSelected ? '3' : '1.8'}
               />
-              <text x={pos.x + 10} y={pos.y + 19} fontSize="11" fontWeight="700" fill={colors.text}>
+              <text x={pos.x + 11} y={pos.y + 20} fontSize="11" fontWeight="700" fill={colors.text}>
                 {n.key} · {getClassificationLabel(n.classification)}
               </text>
-              <text x={pos.x + 10} y={pos.y + 36} fontSize="11" fill="#172b4d">
+              <text x={pos.x + 11} y={pos.y + 38} fontSize="11" fill="#172b4d">
                 {(n.summary || '').slice(0, 28)}
               </text>
             </g>
@@ -160,6 +200,8 @@ function ProjectPageRadar() {
   const [flaggingKey, setFlaggingKey] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
+  const [filter, setFilter] = useState('ALL');
+  const [selectedKey, setSelectedKey] = useState(null);
 
   async function loadDashboard() {
     setLoading(true);
@@ -219,16 +261,28 @@ function ProjectPageRadar() {
   const report = data?.report;
   const metrics = report?.metrics;
   const decision = report?.decision;
+  const nodes = report?.nodes || [];
 
   const scoreClass =
     !metrics ? '' : metrics.driftScore >= 50 ? 'score-high' : metrics.driftScore >= 20 ? 'score-med' : 'score-low';
 
+  const filteredNodes = nodes.filter((n) => {
+    if (filter === 'ATTENTION') return n.classification === 'OUTDATED' || n.classification === 'LEGACY_DEPENDENCY';
+    if (filter === 'ALL') return true;
+    return n.classification === filter;
+  });
+
+  const selectedNode = nodes.find((n) => n.key === selectedKey) || null;
+
   return (
     <div className="container">
-      <div className="header">
-        <div className="title-group">
-          <h1>Decision Consequence Engine</h1>
-          <div className="subtitle">
+      <div className="hero-header">
+        <div>
+          <h1 className="hero-title">
+            Decision Consequence Engine
+            <span className="hero-badge">Confluence → Jira Graph</span>
+          </h1>
+          <div className="hero-subtitle">
             Detects changed decisions in Confluence and traces incomplete implementation across Jira tasks & dependencies.
           </div>
         </div>
@@ -237,25 +291,21 @@ function ProjectPageRadar() {
           <input
             className="input"
             type="text"
-            placeholder="Confluence Page ID (e.g. 327682)"
+            placeholder="Confluence Page ID (e.g. 393219)"
             value={pageIdInput}
             onChange={(e) => setPageIdInput(e.target.value)}
           />
           <button className="btn btn-primary" type="submit" disabled={scanning}>
             {scanning ? 'Scanning...' : 'Scan Page'}
           </button>
-          <button className="btn btn-secondary" type="button" onClick={loadDashboard} disabled={loading}>
+          <button className="btn btn-hero-secondary" type="button" onClick={loadDashboard} disabled={loading}>
             Refresh
           </button>
         </form>
       </div>
 
       {error && <div className="banner-error">{error}</div>}
-      {statusMessage && (
-        <div className="card" style={{ marginBottom: 14, background: '#e3fcef', borderColor: '#abf5d1' }}>
-          {statusMessage}
-        </div>
-      )}
+      {statusMessage && <div className="banner-success">{statusMessage}</div>}
 
       {loading && !report ? (
         <div className="card empty-state">Loading Decision-to-Execution Graph...</div>
@@ -270,38 +320,51 @@ function ProjectPageRadar() {
         <>
           <div className="metrics-grid">
             <div className="card metric-card">
-              <span className="metric-label">Decision Drift Score</span>
-              <span className={`metric-value ${scoreClass}`}>{metrics.driftScore}%</span>
-              <span className="subtitle">
-                {metrics.outdatedCount} outdated · {metrics.legacyDepCount} legacy deps
-              </span>
+              <div>
+                <div className="metric-label">Decision Drift Score</div>
+                <div className={`metric-value ${scoreClass}`}>{metrics.driftScore}%</div>
+                <div className="subtitle">
+                  {metrics.outdatedCount} outdated · {metrics.legacyDepCount} legacy deps
+                </div>
+              </div>
+              <ScoreRing score={metrics.driftScore} />
             </div>
-            <div className="card metric-card">
-              <span className="metric-label">Implementation Coverage</span>
-              <span className="metric-value score-low">{metrics.implementationCoverage}%</span>
-              <span className="subtitle">
+
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              <div className="metric-label">Implementation Coverage</div>
+              <div className="metric-value score-low">{metrics.implementationCoverage}%</div>
+              <div className="subtitle">
                 {metrics.alignedCount} of {metrics.activeTotal} active tasks aligned
-              </span>
+              </div>
+              <div className="progress-track">
+                <div className="progress-fill" style={{ width: `${metrics.implementationCoverage}%` }} />
+              </div>
             </div>
-            <div className="card metric-card">
-              <span className="metric-label">Decision Version</span>
-              <span className="metric-value">v{decision.currentVersion}</span>
-              <span className="subtitle">Updated by {decision.updatedBy}</span>
+
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              <div className="metric-label">Confluence Decision</div>
+              <div className="metric-value">v{decision.currentVersion}</div>
+              <div className="subtitle">Page #{decision.pageId}</div>
             </div>
-            <div className="card metric-card">
-              <span className="metric-label">Tracked Jira Tasks</span>
-              <span className="metric-value">{report.nodes.length}</span>
-              <span className="subtitle">{report.edges.length} dependency links</span>
+
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              <div className="metric-label">Execution Graph</div>
+              <div className="metric-value">{nodes.length} tasks</div>
+              <div className="subtitle">{report.edges.length} dependency link(s)</div>
             </div>
           </div>
 
           <div className="card" style={{ marginBottom: 16 }}>
-            <h2 className="section-title">
-              Side-by-Side Decision Change: {decision.title}
-            </h2>
+            <div className="section-header">
+              <h2 className="section-title">Side-by-Side Decision Change: {decision.title}</h2>
+              <span className="pill pill-blue">
+                v{decision.previousVersion || 1} → v{decision.currentVersion}
+              </span>
+            </div>
             <div className="diff-grid">
               <div className="diff-box diff-old">
                 <div className="diff-label" style={{ color: '#bf2600' }}>
+                  <span className="diff-marker diff-marker-old">−</span>
                   Original Decision (v{decision.previousVersion || 1})
                 </div>
                 <div>{decision.originalSummary}</div>
@@ -316,6 +379,7 @@ function ProjectPageRadar() {
 
               <div className="diff-box diff-new">
                 <div className="diff-label" style={{ color: '#006644' }}>
+                  <span className="diff-marker diff-marker-new">+</span>
                   Changed Decision (v{decision.currentVersion})
                 </div>
                 <div>{decision.changedSummary}</div>
@@ -331,21 +395,97 @@ function ProjectPageRadar() {
           </div>
 
           <div className="card" style={{ marginBottom: 16 }}>
-            <h2 className="section-title">Decision-to-Execution Graph</h2>
-            {report.nodes.length === 0 ? (
+            <div className="section-header">
+              <h2 className="section-title">Decision-to-Execution Graph</h2>
+              <div className="legend">
+                <span className="legend-item">
+                  <span className="legend-dot" style={{ background: '#00875a' }} /> Aligned
+                </span>
+                <span className="legend-item">
+                  <span className="legend-dot" style={{ background: '#de350b' }} /> Outdated
+                </span>
+                <span className="legend-item">
+                  <span className="legend-dot" style={{ background: '#ff8b00' }} /> Legacy Dependency
+                </span>
+                <span className="legend-item">
+                  <span className="legend-dot" style={{ background: '#0052cc' }} /> Done
+                </span>
+              </div>
+            </div>
+
+            {nodes.length === 0 ? (
               <div className="subtitle">
-                No matching Jira tasks found yet. Link or mention Jira keys (e.g. <code>PAY-1</code>) in the Confluence page, or create tasks in this project.
+                No matching Jira tasks found yet. Link or mention Jira keys in the Confluence page, or create tasks in this project.
               </div>
             ) : (
-              <ExecutionGraphSVG decision={decision} nodes={report.nodes} edges={report.edges} />
+              <>
+                <ExecutionGraphSVG
+                  decision={decision}
+                  nodes={nodes}
+                  edges={report.edges}
+                  selectedKey={selectedKey}
+                  onSelectNode={setSelectedKey}
+                />
+                {selectedNode && (
+                  <div className="inspector-box">
+                    <div>
+                      <span className="ticket-key">{selectedNode.key}</span>
+                      <strong>{selectedNode.summary}</strong>
+                      <span className={getBadgeClass(selectedNode.classification)} style={{ marginLeft: 8 }}>
+                        {getClassificationLabel(selectedNode.classification)}
+                      </span>
+                      <div className="subtitle" style={{ marginTop: 4 }}>
+                        {selectedNode.evidence.join(' · ')}
+                      </div>
+                    </div>
+                    {(selectedNode.classification === 'OUTDATED' ||
+                      selectedNode.classification === 'LEGACY_DEPENDENCY') && (
+                      <button
+                        className="btn btn-danger-outline"
+                        onClick={() => handleFlagTicket(selectedNode)}
+                        disabled={flaggingKey === selectedNode.key}
+                      >
+                        {flaggingKey === selectedNode.key ? 'Flagging...' : 'Flag in Jira'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
 
           <div className="card">
-            <h2 className="section-title">Tasks Requiring Attention & Execution Status</h2>
+            <div className="section-header">
+              <h2 className="section-title">Tasks & Execution Status</h2>
+              <div className="filter-tabs">
+                {[
+                  { id: 'ALL', label: `All (${nodes.length})` },
+                  {
+                    id: 'ATTENTION',
+                    label: `Needs Attention (${metrics.outdatedCount + metrics.legacyDepCount})`
+                  },
+                  { id: 'OUTDATED', label: `Outdated (${metrics.outdatedCount})` },
+                  { id: 'LEGACY_DEPENDENCY', label: `Legacy Dep (${metrics.legacyDepCount})` },
+                  { id: 'ALIGNED', label: `Aligned (${metrics.alignedCount})` }
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={`filter-tab ${filter === tab.id ? 'active' : ''}`}
+                    onClick={() => setFilter(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="ticket-list">
-              {report.nodes.map((node) => (
-                <div key={node.key} className="ticket-row">
+              {filteredNodes.map((node) => (
+                <div
+                  key={node.key}
+                  className={`ticket-row ${selectedKey === node.key ? 'ticket-row-selected' : ''}`}
+                >
                   <div>
                     <div>
                       <span className="ticket-key">{node.key}</span>
