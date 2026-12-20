@@ -39,14 +39,29 @@ export function extractJiraKeysFromText(text = '') {
 }
 
 /**
+ * Lightweight word stemmer so plurals/inflections match across Confluence & Jira.
+ */
+export function stemWord(word = '') {
+  let w = word.toLowerCase().trim();
+  if (w.length <= 3) return w;
+  if (w.endsWith('ies') && w.length > 4) return w.slice(0, -3) + 'y';
+  if (w.endsWith('ing') && w.length > 5) return w.slice(0, -3);
+  if (w.endsWith('ed') && w.length > 4) return w.slice(0, -2);
+  if (w.endsWith('es') && w.length > 4) return w.slice(0, -2);
+  if (w.endsWith('s') && !w.endsWith('ss') && w.length > 3) return w.slice(0, -1);
+  return w;
+}
+
+/**
  * Extracts meaningful domain keywords from a list of lines.
  */
 export function extractKeywords(lines = []) {
   const text = lines.join(' ').toLowerCase();
   const tokens = text.match(/[a-z0-9][a-z0-9_-]{2,}/g) || [];
   const freq = new Map();
-  for (const t of tokens) {
-    if (STOP_WORDS.has(t) || /^\d+$/.test(t)) continue;
+  for (const raw of tokens) {
+    const t = stemWord(raw);
+    if (STOP_WORDS.has(t) || STOP_WORDS.has(raw) || /^\d+$/.test(t)) continue;
     freq.set(t, (freq.get(t) || 0) + 1);
   }
   return [...freq.entries()]
@@ -82,11 +97,34 @@ export function diffDecisionLines(prevLines = [], currLines = []) {
   const oldTerms = extractKeywords(originalDecisionLines.length > 0 ? originalDecisionLines : removed);
   const newTerms = extractKeywords(changedDecisionLines.length > 0 ? changedDecisionLines : added);
 
-  // Filter terms that are unique to old vs new so we can accurately detect stale references
+  // Detect explicit transition phrases in the changed decision (e.g. "from Stripe to Adyen", "replace X with Y")
+  const addedText = (changedDecisionLines.length > 0 ? changedDecisionLines : added).join(' ');
+  const transitionOld = new Set();
+  const transitionNew = new Set();
+  for (const m of addedText.matchAll(/\b(?:from|replace|replacing|instead of|deprecate|remove)\s+([a-z0-9_-]{3,})/gi)) {
+    const w = stemWord(m[1]);
+    if (!STOP_WORDS.has(w)) transitionOld.add(w);
+  }
+  for (const m of addedText.matchAll(/\b(?:to|with|adopt|adopting)\s+([a-z0-9_-]{3,})/gi)) {
+    const w = stemWord(m[1]);
+    if (!STOP_WORDS.has(w) && !transitionOld.has(w)) transitionNew.add(w);
+  }
+
+  // Filter terms that are unique to old vs new, preserving explicit transition terms
   const newSet = new Set(newTerms);
   const oldSet = new Set(oldTerms);
-  const exclusiveOldTerms = oldTerms.filter((t) => !newSet.has(t));
-  const exclusiveNewTerms = newTerms.filter((t) => !oldSet.has(t));
+  const exclusiveOldTerms = [
+    ...new Set([
+      ...transitionOld,
+      ...oldTerms.filter((t) => !newSet.has(t))
+    ])
+  ];
+  const exclusiveNewTerms = [
+    ...new Set([
+      ...transitionNew,
+      ...newTerms.filter((t) => !oldSet.has(t) && !transitionOld.has(t))
+    ])
+  ];
   const sharedTopicTerms = currLines.length > 0 ? extractKeywords(currLines).slice(0, 6) : [];
 
   return {

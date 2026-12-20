@@ -252,6 +252,26 @@ function ProjectPageRadar() {
     }
   }
 
+  async function handleCopySummary() {
+    if (!report) return;
+    const lines = [
+      `## Decision Drift Report: ${decision.title} (v${decision.previousVersion || 1} -> v${decision.currentVersion})`,
+      `- **Decision Drift Score:** ${metrics.driftScore}% (${metrics.outdatedCount} outdated, ${metrics.legacyDepCount} legacy dependencies)`,
+      `- **Implementation Coverage:** ${metrics.implementationCoverage}% (${metrics.alignedCount}/${metrics.activeTotal} aligned)`,
+      `- **Original:** ${decision.originalSummary}`,
+      `- **Changed:** ${decision.changedSummary}`,
+      '',
+      '### Tasks Requiring Attention',
+      ...atRiskNodes.map((n) => `- **${n.key}** (${n.classification}): ${n.summary} — ${n.evidence.join('; ')}`)
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setStatusMessage('Copied Markdown Drift Summary to clipboard.');
+    } catch {
+      setError('Clipboard permission blocked in browser.');
+    }
+  }
+
   async function handleFlagAll(atRiskNodes) {
     if (!atRiskNodes.length) return;
     setFlaggingAll(true);
@@ -556,6 +576,13 @@ function ProjectPageRadar() {
                 )}
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleCopySummary}
+                >
+                  Copy Summary
+                </button>
                 {atRiskNodes.length > 0 && (
                   <button
                     type="button"

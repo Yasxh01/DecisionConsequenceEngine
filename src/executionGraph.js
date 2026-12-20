@@ -1,4 +1,5 @@
 import api, { route } from '@forge/api';
+import { stemWord } from './confluenceDiff';
 
 /**
  * Extracts plain text from Jira ADF (Atlassian Document Format) or string.
@@ -85,28 +86,39 @@ export async function buildExecutionGraph(decision, projectKey = '') {
     }
   }
 
-  // 3. Traverse 1-hop issue links & subtasks to capture downstream dependencies
-  const seedKeys = [...issueMap.keys()];
-  for (const key of seedKeys) {
-    const issue = issueMap.get(key);
-    const links = issue.fields?.issuelinks || [];
-    for (const link of links) {
-      const linkedKey = link.outwardIssue?.key || link.inwardIssue?.key;
-      if (linkedKey && !issueMap.has(linkedKey)) {
-        const linkedIssue = await fetchIssue(linkedKey);
-        if (linkedIssue) issueMap.set(linkedIssue.key, linkedIssue);
+  // 3. Traverse up to 3 hops of issue links & subtasks via BFS to capture deep dependencies
+  let frontier = [...issueMap.keys()];
+  for (let depth = 0; depth < 3 && frontier.length > 0; depth++) {
+    const nextFrontier = [];
+    for (const key of frontier) {
+      const issue = issueMap.get(key);
+      if (!issue) continue;
+      const links = issue.fields?.issuelinks || [];
+      for (const link of links) {
+        const linkedKey = link.outwardIssue?.key || link.inwardIssue?.key;
+        if (linkedKey && !issueMap.has(linkedKey)) {
+          const linkedIssue = await fetchIssue(linkedKey);
+          if (linkedIssue) {
+            issueMap.set(linkedIssue.key, linkedIssue);
+            nextFrontier.push(linkedIssue.key);
+          }
+        }
+      }
+      const subtasks = issue.fields?.subtasks || [];
+      for (const sub of subtasks) {
+        if (sub.key && !issueMap.has(sub.key)) {
+          const subIssue = await fetchIssue(sub.key);
+          if (subIssue) {
+            issueMap.set(subIssue.key, subIssue);
+            nextFrontier.push(subIssue.key);
+          }
+        }
       }
     }
-    const subtasks = issue.fields?.subtasks || [];
-    for (const sub of subtasks) {
-      if (sub.key && !issueMap.has(sub.key)) {
-        const subIssue = await fetchIssue(sub.key);
-        if (subIssue) issueMap.set(subIssue.key, subIssue);
-      }
-    }
+    frontier = nextFrontier;
   }
 
-  // 4. Score each issue against the old vs new decision
+  // 4. Score each issue against the old vs new decision (using stem matching)
   const decisionTime = new Date(decision.updatedAt).getTime();
   const oldTerms = decision.exclusiveOldTerms || [];
   const newTerms = decision.exclusiveNewTerms || [];
@@ -119,14 +131,19 @@ export async function buildExecutionGraph(decision, projectKey = '') {
     const summary = issue.fields?.summary || '';
     const desc = adfToText(issue.fields?.description);
     const fullText = `${summary} ${desc}`.toLowerCase();
+    const tokenStems = new Set(
+      (fullText.match(/[a-z0-9][a-z0-9_-]{2,}/g) || []).map((w) => stemWord(w))
+    );
+    const hasTerm = (t) => fullText.includes(t) || tokenStems.has(stemWord(t));
+
     const statusName = issue.fields?.status?.name || 'To Do';
     const statusCategory = issue.fields?.status?.statusCategory?.key || 'new';
     const isDone = statusCategory === 'done';
     const issueUpdatedTime = new Date(issue.fields?.updated || 0).getTime();
 
-    const matchedOld = oldTerms.filter((t) => fullText.includes(t));
-    const matchedNew = newTerms.filter((t) => fullText.includes(t));
-    const matchedTopic = topicTerms.filter((t) => fullText.includes(t));
+    const matchedOld = oldTerms.filter(hasTerm);
+    const matchedNew = newTerms.filter(hasTerm);
+    const matchedTopic = topicTerms.filter(hasTerm);
     const isExplicitlyLinked = (decision.mentionedJiraKeys || []).includes(issue.key);
 
     // Relevance check: skip completely unrelated issues in a large project
@@ -144,7 +161,7 @@ export async function buildExecutionGraph(decision, projectKey = '') {
     if (isDone) {
       classification = 'DONE';
       evidence.push(`Completed (${statusName})`);
-    } else if (matchedOld.length > 0 && matchedNew.length === 0) {
+    } else if (matchedOld.length > 0 && matchedOld.length >= matchedNew.length) {
       classification = 'OUTDATED';
       evidence.push(`Still references old decision term(s): ${matchedOld.join(', ')}`);
       if (issueUpdatedTime < decisionTime) {
@@ -194,23 +211,30 @@ export async function buildExecutionGraph(decision, projectKey = '') {
     }
   }
 
-  // 5. Second pass: Detect LEGACY_DEPENDENCY (an ALIGNED task connected to an OUTDATED task)
+  // 5. Multi-pass transitive propagation: Detect LEGACY_DEPENDENCY chains
   const nodeByKey = new Map(nodes.map((n) => [n.key, n]));
-  for (const edge of edges) {
-    const fromNode = nodeByKey.get(edge.from);
-    const toNode = nodeByKey.get(edge.to);
-    if (!fromNode || !toNode) continue;
+  const isAtRisk = (c) => c === 'OUTDATED' || c === 'LEGACY_DEPENDENCY';
+  let changed = true;
+  for (let pass = 0; pass < 3 && changed; pass++) {
+    changed = false;
+    for (const edge of edges) {
+      const fromNode = nodeByKey.get(edge.from);
+      const toNode = nodeByKey.get(edge.to);
+      if (!fromNode || !toNode) continue;
 
-    if (fromNode.classification === 'ALIGNED' && toNode.classification === 'OUTDATED') {
-      fromNode.classification = 'LEGACY_DEPENDENCY';
-      fromNode.evidence.push(
-        `Depends on outdated task ${toNode.key} (${edge.relation})`
-      );
-    } else if (toNode.classification === 'ALIGNED' && fromNode.classification === 'OUTDATED') {
-      toNode.classification = 'LEGACY_DEPENDENCY';
-      toNode.evidence.push(
-        `Connected to outdated task ${fromNode.key} (${edge.relation})`
-      );
+      if (fromNode.classification === 'ALIGNED' && isAtRisk(toNode.classification)) {
+        fromNode.classification = 'LEGACY_DEPENDENCY';
+        fromNode.evidence.push(
+          `Depends on ${toNode.classification === 'OUTDATED' ? 'outdated' : 'at-risk'} task ${toNode.key} (${edge.relation})`
+        );
+        changed = true;
+      } else if (toNode.classification === 'ALIGNED' && isAtRisk(fromNode.classification)) {
+        toNode.classification = 'LEGACY_DEPENDENCY';
+        toNode.evidence.push(
+          `Connected to ${fromNode.classification === 'OUTDATED' ? 'outdated' : 'at-risk'} task ${fromNode.key} (${edge.relation})`
+        );
+        changed = true;
+      }
     }
   }
 

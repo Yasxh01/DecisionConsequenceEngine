@@ -26,9 +26,10 @@ resolver.define('getDashboardData', async (req) => {
     return { hasData: false, events: [], pages, projectKey };
   }
 
-  // Refresh execution graph against live Jira state
+  // Refresh both Confluence diff and execution graph against live state
   try {
-    const report = await buildExecutionGraph(latest.decision, projectKey);
+    const freshDecision = await getConfluenceDecisionDiff(latest.decision.pageId);
+    const report = await buildExecutionGraph(freshDecision, projectKey);
     await saveDriftEvent(report);
     const refreshedEvents = await getAllDriftEvents();
     return { hasData: true, report, events: refreshedEvents, pages, projectKey };
