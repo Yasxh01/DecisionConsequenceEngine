@@ -107,7 +107,7 @@ export async function getConfluenceDecisionDiff(pageId) {
   const currRes = await api
     .asApp()
     .requestConfluence(
-      route`/wiki/rest/api/content/${pageId}?expand=body.storage,version,space`
+      route`/wiki/api/v2/pages/${pageId}?body-format=storage`
     );
 
   if (!currRes.ok) {
@@ -129,7 +129,7 @@ export async function getConfluenceDecisionDiff(pageId) {
     const prevRes = await api
       .asApp()
       .requestConfluence(
-        route`/wiki/rest/api/content/${pageId}?version=${prevVersion}&expand=body.storage,version`
+        route`/wiki/api/v2/pages/${pageId}?version=${prevVersion}&body-format=storage`
       );
     if (prevRes.ok) {
       const prevData = await prevRes.json();
@@ -147,12 +147,12 @@ export async function getConfluenceDecisionDiff(pageId) {
   return {
     pageId: String(pageId),
     title: currData.title || `Page ${pageId}`,
-    spaceKey: currData.space?.key || '',
+    spaceKey: currData.spaceId ? String(currData.spaceId) : '',
     url: baseUrl && webui ? `${baseUrl}${webui}` : '',
     currentVersion: currVersion,
     previousVersion: prevVersion,
-    updatedAt: currData.version?.when || new Date().toISOString(),
-    updatedBy: currData.version?.by?.displayName || 'Unknown',
+    updatedAt: currData.version?.createdAt || new Date().toISOString(),
+    updatedBy: currData.version?.message || currData.version?.authorId || 'Team Member',
     mentionedJiraKeys,
     ...diff
   };
