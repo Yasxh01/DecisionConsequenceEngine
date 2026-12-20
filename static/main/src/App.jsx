@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { invoke, view } from '@forge/bridge';
+import { invoke, router, view } from '@forge/bridge';
 
 function getBadgeClass(classification) {
   if (classification === 'OUTDATED') return 'pill pill-red';
@@ -198,6 +198,7 @@ function ProjectPageRadar() {
   const [pageIdInput, setPageIdInput] = useState('');
   const [scanning, setScanning] = useState(false);
   const [flaggingKey, setFlaggingKey] = useState('');
+  const [flaggingAll, setFlaggingAll] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('ALL');
@@ -220,20 +221,55 @@ function ProjectPageRadar() {
     loadDashboard();
   }, []);
 
-  async function handleScanPage(e) {
-    e.preventDefault();
-    if (!pageIdInput.trim()) return;
+  async function handleScanPage(e, overrideId) {
+    if (e) e.preventDefault();
+    const targetId = (overrideId || pageIdInput).trim();
+    if (!targetId) return;
     setScanning(true);
     setError('');
     setStatusMessage('');
     try {
-      const res = await invoke('scanConfluencePage', { pageId: pageIdInput.trim() });
+      const res = await invoke('scanConfluencePage', { pageId: targetId });
       setData((prev) => ({ ...(prev || {}), hasData: true, report: res.report }));
-      setStatusMessage(`Scanned Confluence page ${pageIdInput.trim()} successfully.`);
+      setStatusMessage(`Scanned Confluence page ${targetId} successfully.`);
     } catch (err) {
       setError(err.message || 'Failed to scan Confluence page.');
     } finally {
       setScanning(false);
+    }
+  }
+
+  async function handleSelectDecision(pageId) {
+    setScanning(true);
+    setError('');
+    try {
+      const res = await invoke('selectDecisionEvent', { pageId });
+      setData((prev) => ({ ...(prev || {}), hasData: true, report: res.report, events: res.events }));
+    } catch (err) {
+      setError(err.message || 'Failed to switch decision.');
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function handleFlagAll(atRiskNodes) {
+    if (!atRiskNodes.length) return;
+    setFlaggingAll(true);
+    setError('');
+    setStatusMessage('');
+    try {
+      const res = await invoke('flagAllAtRisk', {
+        tickets: atRiskNodes.map((n) => ({ key: n.key, reason: n.evidence.join('; ') }))
+      });
+      if (res.success) {
+        setStatusMessage(res.message);
+      } else {
+        setError(res.error || 'Could not flag tickets.');
+      }
+    } catch (err) {
+      setError(err.message || 'Batch flag failed.');
+    } finally {
+      setFlaggingAll(false);
     }
   }
 
@@ -262,6 +298,19 @@ function ProjectPageRadar() {
   const metrics = report?.metrics;
   const decision = report?.decision;
   const nodes = report?.nodes || [];
+  const pages = data?.pages || [];
+  const events = data?.events || [];
+
+  const atRiskNodes = nodes.filter(
+    (n) => n.classification === 'OUTDATED' || n.classification === 'LEGACY_DEPENDENCY'
+  );
+
+  const ownerMap = new Map();
+  for (const n of atRiskNodes) {
+    const name = n.assignee || 'Unassigned';
+    ownerMap.set(name, (ownerMap.get(name) || 0) + 1);
+  }
+  const affectedOwners = [...ownerMap.entries()];
 
   const scoreClass =
     !metrics ? '' : metrics.driftScore >= 50 ? 'score-high' : metrics.driftScore >= 20 ? 'score-med' : 'score-low';
@@ -288,10 +337,29 @@ function ProjectPageRadar() {
         </div>
 
         <form className="scan-bar" onSubmit={handleScanPage}>
+          {pages.length > 0 && (
+            <select
+              className="select-input"
+              value=""
+              onChange={(e) => {
+                if (e.target.value) {
+                  setPageIdInput(e.target.value);
+                  handleScanPage(null, e.target.value);
+                }
+              }}
+            >
+              <option value="">Pick Confluence page...</option>
+              {pages.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title} (v{p.version})
+                </option>
+              ))}
+            </select>
+          )}
           <input
             className="input"
             type="text"
-            placeholder="Confluence Page ID (e.g. 393219)"
+            placeholder="or Page ID (e.g. 393219)"
             value={pageIdInput}
             onChange={(e) => setPageIdInput(e.target.value)}
           />
@@ -303,6 +371,22 @@ function ProjectPageRadar() {
           </button>
         </form>
       </div>
+
+      {events.length > 1 && (
+        <div className="history-strip">
+          <span className="metric-label">Recent Decisions:</span>
+          {events.map((ev) => (
+            <button
+              key={ev.decision.pageId}
+              type="button"
+              className={`filter-tab ${decision?.pageId === ev.decision.pageId ? 'active' : ''}`}
+              onClick={() => handleSelectDecision(ev.decision.pageId)}
+            >
+              {ev.decision.title} ({ev.metrics.driftScore}% drift)
+            </button>
+          ))}
+        </div>
+      )}
 
       {error && <div className="banner-error">{error}</div>}
       {statusMessage && <div className="banner-success">{statusMessage}</div>}
@@ -456,27 +540,53 @@ function ProjectPageRadar() {
 
           <div className="card">
             <div className="section-header">
-              <h2 className="section-title">Tasks & Execution Status</h2>
-              <div className="filter-tabs">
-                {[
-                  { id: 'ALL', label: `All (${nodes.length})` },
-                  {
-                    id: 'ATTENTION',
-                    label: `Needs Attention (${metrics.outdatedCount + metrics.legacyDepCount})`
-                  },
-                  { id: 'OUTDATED', label: `Outdated (${metrics.outdatedCount})` },
-                  { id: 'LEGACY_DEPENDENCY', label: `Legacy Dep (${metrics.legacyDepCount})` },
-                  { id: 'ALIGNED', label: `Aligned (${metrics.alignedCount})` }
-                ].map((tab) => (
+              <div>
+                <h2 className="section-title">Tasks & Execution Status</h2>
+                {affectedOwners.length > 0 && (
+                  <div className="owners-strip">
+                    <span className="subtitle" style={{ alignSelf: 'center' }}>
+                      Owners impacted:
+                    </span>
+                    {affectedOwners.map(([owner, count]) => (
+                      <span key={owner} className="owner-chip">
+                        {owner} · <span style={{ color: '#de350b' }}>{count} at risk</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                {atRiskNodes.length > 0 && (
                   <button
-                    key={tab.id}
                     type="button"
-                    className={`filter-tab ${filter === tab.id ? 'active' : ''}`}
-                    onClick={() => setFilter(tab.id)}
+                    className="btn btn-danger-outline"
+                    onClick={() => handleFlagAll(atRiskNodes)}
+                    disabled={flaggingAll}
                   >
-                    {tab.label}
+                    {flaggingAll ? 'Flagging All...' : `Flag All At-Risk (${atRiskNodes.length})`}
                   </button>
-                ))}
+                )}
+                <div className="filter-tabs">
+                  {[
+                    { id: 'ALL', label: `All (${nodes.length})` },
+                    {
+                      id: 'ATTENTION',
+                      label: `Needs Attention (${metrics.outdatedCount + metrics.legacyDepCount})`
+                    },
+                    { id: 'OUTDATED', label: `Outdated (${metrics.outdatedCount})` },
+                    { id: 'LEGACY_DEPENDENCY', label: `Legacy Dep (${metrics.legacyDepCount})` },
+                    { id: 'ALIGNED', label: `Aligned (${metrics.alignedCount})` }
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      className={`filter-tab ${filter === tab.id ? 'active' : ''}`}
+                      onClick={() => setFilter(tab.id)}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -488,7 +598,14 @@ function ProjectPageRadar() {
                 >
                   <div>
                     <div>
-                      <span className="ticket-key">{node.key}</span>
+                      <button
+                        type="button"
+                        className="ticket-key"
+                        onClick={() => router.open(`/browse/${node.key}`)}
+                        title={`Open ${node.key} in Jira`}
+                      >
+                        {node.key} ↗
+                      </button>
                       <strong>{node.summary}</strong>
                       <span className={getBadgeClass(node.classification)} style={{ marginLeft: 8 }}>
                         {getClassificationLabel(node.classification)}

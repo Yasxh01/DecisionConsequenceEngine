@@ -157,3 +157,19 @@ export async function getConfluenceDecisionDiff(pageId) {
     ...diff
   };
 }
+
+/**
+ * Lists recent Confluence pages so users/judges can pick a page by title.
+ */
+export async function listRecentConfluencePages(limit = 20) {
+  const res = await api
+    .asApp()
+    .requestConfluence(route`/wiki/api/v2/pages?sort=-modified-date&limit=${limit}`);
+  if (!res.ok) return [];
+  const data = await res.json();
+  return (data.results || []).map((p) => ({
+    id: String(p.id),
+    title: p.title || `Page ${p.id}`,
+    version: p.version?.number || 1
+  }));
+}

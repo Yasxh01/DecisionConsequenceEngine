@@ -1,5 +1,5 @@
 import Resolver from '@forge/resolver';
-import { getConfluenceDecisionDiff } from './confluenceDiff';
+import { getConfluenceDecisionDiff, listRecentConfluencePages } from './confluenceDiff';
 import { buildExecutionGraph } from './executionGraph';
 import {
   saveDriftEvent,
@@ -16,20 +16,24 @@ const resolver = new Resolver();
  */
 resolver.define('getDashboardData', async (req) => {
   const projectKey = req.context?.extension?.project?.key || '';
-  const events = await getAllDriftEvents();
+  const [events, pages] = await Promise.all([
+    getAllDriftEvents(),
+    listRecentConfluencePages(20).catch(() => [])
+  ]);
   const latest = events[0] || (await getLatestDriftEvent());
 
   if (!latest) {
-    return { hasData: false, events: [], projectKey };
+    return { hasData: false, events: [], pages, projectKey };
   }
 
   // Refresh execution graph against live Jira state
   try {
     const report = await buildExecutionGraph(latest.decision, projectKey);
     await saveDriftEvent(report);
-    return { hasData: true, report, events, projectKey };
+    const refreshedEvents = await getAllDriftEvents();
+    return { hasData: true, report, events: refreshedEvents, pages, projectKey };
   } catch (err) {
-    return { hasData: true, report: latest, events, projectKey, warning: err.message };
+    return { hasData: true, report: latest, events, pages, projectKey, warning: err.message };
   }
 });
 
@@ -93,6 +97,46 @@ resolver.define('getConfluencePageImpact', async (req) => {
 resolver.define('flagTicket', async (req) => {
   const { issueKey, reason } = req.payload || {};
   return await flagOutdatedTicketAction({ issueKey, reason });
+});
+
+/**
+ * Batch-flags all OUTDATED and LEGACY_DEPENDENCY tickets in the current report.
+ */
+resolver.define('flagAllAtRisk', async (req) => {
+  const { tickets } = req.payload || {};
+  if (!Array.isArray(tickets) || tickets.length === 0) {
+    return { success: false, flagged: 0, error: 'No at-risk tickets to flag.' };
+  }
+  const results = [];
+  for (const t of tickets) {
+    const res = await flagOutdatedTicketAction({
+      issueKey: t.key,
+      reason: t.reason
+    });
+    results.push(res);
+  }
+  const flagged = results.filter((r) => r.success).length;
+  return {
+    success: flagged > 0,
+    flagged,
+    total: tickets.length,
+    message: `Flagged ${flagged} of ${tickets.length} at-risk Jira ticket(s).`
+  };
+});
+
+/**
+ * Switches the active report to another previously scanned Confluence page.
+ */
+resolver.define('selectDecisionEvent', async (req) => {
+  const { pageId } = req.payload || {};
+  const projectKey = req.context?.extension?.project?.key || '';
+  if (!pageId) throw new Error('pageId is required');
+
+  const diff = await getConfluenceDecisionDiff(String(pageId));
+  const report = await buildExecutionGraph(diff, projectKey);
+  await saveDriftEvent(report);
+  const events = await getAllDriftEvents();
+  return { hasData: true, report, events };
 });
 
 export const handler = resolver.getDefinitions();
