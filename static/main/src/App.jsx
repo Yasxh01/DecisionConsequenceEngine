@@ -198,6 +198,8 @@ function ProjectPageRadar() {
   const [pageIdInput, setPageIdInput] = useState('');
   const [scanning, setScanning] = useState(false);
   const [flaggingKey, setFlaggingKey] = useState('');
+  const [flaggedKeys, setFlaggedKeys] = useState([]);
+  const [realigningKey, setRealigningKey] = useState('');
   const [flaggingAll, setFlaggingAll] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
@@ -282,6 +284,7 @@ function ProjectPageRadar() {
         tickets: atRiskNodes.map((n) => ({ key: n.key, reason: n.evidence.join('; ') }))
       });
       if (res.success) {
+        setFlaggedKeys((prev) => (prev.includes(node.key) ? prev : [...prev, node.key]));
         setStatusMessage(res.message);
       } else {
         setError(res.error || 'Could not flag tickets.');
@@ -303,6 +306,7 @@ function ProjectPageRadar() {
         reason: node.evidence.join('; ')
       });
       if (res.success) {
+        setFlaggedKeys((prev) => (prev.includes(node.key) ? prev : [...prev, node.key]));
         setStatusMessage(res.message);
       } else {
         setError(res.error || `Could not flag ${node.key}.`);
@@ -311,6 +315,28 @@ function ProjectPageRadar() {
       setError(err.message || `Failed to flag ${node.key}.`);
     } finally {
       setFlaggingKey('');
+    }
+  }
+
+  async function handleRealignTicket(node) {
+    setRealigningKey(node.key);
+    setError('');
+    setStatusMessage('');
+    try {
+      const res = await invoke('realignTicket', {
+        issueKey: node.key,
+        currentSummary: node.summary
+      });
+      if (res.success) {
+        setStatusMessage(res.message);
+        await loadDashboard();
+      } else {
+        setError(res.error || `Could not realign ${node.key}.`);
+      }
+    } catch (err) {
+      setError(err.message || `Failed to realign ${node.key}.`);
+    } finally {
+      setRealigningKey('');
     }
   }
 
@@ -547,9 +573,13 @@ function ProjectPageRadar() {
                       <button
                         className="btn btn-danger-outline"
                         onClick={() => handleFlagTicket(selectedNode)}
-                        disabled={flaggingKey === selectedNode.key}
+                        disabled={flaggingKey === selectedNode.key || flaggedKeys.includes(selectedNode.key)}
                       >
-                        {flaggingKey === selectedNode.key ? 'Flagging...' : 'Flag in Jira'}
+                        {flaggedKeys.includes(selectedNode.key)
+                          ? 'Flagged ✓'
+                          : flaggingKey === selectedNode.key
+                          ? 'Flagging...'
+                          : 'Flag in Jira'}
                       </button>
                     )}
                   </div>
@@ -637,6 +667,11 @@ function ProjectPageRadar() {
                       <span className={getBadgeClass(node.classification)} style={{ marginLeft: 8 }}>
                         {getClassificationLabel(node.classification)}
                       </span>
+                      {flaggedKeys.includes(node.key) && (
+                        <span className="pill pill-blue" style={{ marginLeft: 6 }}>
+                          Flagged in Jira ✓
+                        </span>
+                      )}
                     </div>
                     <div className="subtitle" style={{ marginTop: 4 }}>
                       Status: {node.status} · Assignee: {node.assignee}
@@ -649,13 +684,28 @@ function ProjectPageRadar() {
                   </div>
 
                   {(node.classification === 'OUTDATED' || node.classification === 'LEGACY_DEPENDENCY') && (
-                    <button
-                      className="btn btn-danger-outline"
-                      onClick={() => handleFlagTicket(node)}
-                      disabled={flaggingKey === node.key}
-                    >
-                      {flaggingKey === node.key ? 'Flagging...' : 'Flag in Jira'}
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                      {node.classification === 'OUTDATED' && (
+                        <button
+                          className="btn btn-success-outline"
+                          onClick={() => handleRealignTicket(node)}
+                          disabled={realigningKey === node.key}
+                        >
+                          {realigningKey === node.key ? 'Realigning...' : 'Realign'}
+                        </button>
+                      )}
+                      <button
+                        className={flaggedKeys.includes(node.key) ? 'btn btn-flagged' : 'btn btn-danger-outline'}
+                        onClick={() => handleFlagTicket(node)}
+                        disabled={flaggingKey === node.key || flaggedKeys.includes(node.key)}
+                      >
+                        {flaggedKeys.includes(node.key)
+                          ? 'Flagged ✓'
+                          : flaggingKey === node.key
+                          ? 'Flagging...'
+                          : 'Flag in Jira'}
+                      </button>
+                    </div>
                   )}
                 </div>
               ))}
@@ -669,12 +719,50 @@ function ProjectPageRadar() {
 
 function IssuePanelAlert() {
   const [state, setState] = useState({ loading: true, data: null });
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  async function loadIssue() {
+    try {
+      const res = await invoke('getIssueDriftStatus');
+      setState({ loading: false, data: res });
+    } catch {
+      setState({ loading: false, data: null });
+    }
+  }
 
   useEffect(() => {
-    invoke('getIssueDriftStatus')
-      .then((res) => setState({ loading: false, data: res }))
-      .catch(() => setState({ loading: false, data: null }));
+    loadIssue();
   }, []);
+
+  async function handlePanelFlag(node) {
+    setBusy(true);
+    setFeedback('');
+    try {
+      const res = await invoke('flagTicket', {
+        issueKey: node.key,
+        reason: node.evidence.join('; ')
+      });
+      setFeedback(res.success ? res.message : res.error || 'Flag failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePanelRealign(node) {
+    setBusy(true);
+    setFeedback('');
+    try {
+      const res = await invoke('realignTicket', {
+        issueKey: node.key,
+        currentSummary: node.summary
+      });
+      setFeedback(res.success ? res.message : res.error || 'Realign failed.');
+      if (res.success) await loadIssue();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   if (state.loading) return <div className="compact-container">Checking decision alignment...</div>;
   if (!state.data?.hasData) {
@@ -705,14 +793,53 @@ function IssuePanelAlert() {
         </span>
         <strong>{decision.title}</strong>
       </div>
-      <div className="subtitle" style={{ marginBottom: 8 }}>
-        <strong>Changed:</strong> {decision.changedSummary}
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+        <div className="diff-box diff-old" style={{ padding: 8, fontSize: 12 }}>
+          <div style={{ fontWeight: 700, color: '#bf2600', marginBottom: 2 }}>
+            Original (v{decision.previousVersion || 1})
+          </div>
+          <div>{decision.originalSummary}</div>
+        </div>
+        <div className="diff-box diff-new" style={{ padding: 8, fontSize: 12 }}>
+          <div style={{ fontWeight: 700, color: '#006644', marginBottom: 2 }}>
+            Changed (v{decision.currentVersion})
+          </div>
+          <div>{decision.changedSummary}</div>
+        </div>
       </div>
-      <ul className="evidence-list">
+
+      <ul className="evidence-list" style={{ marginBottom: 8 }}>
         {node.evidence.map((ev, i) => (
           <li key={i}>{ev}</li>
         ))}
       </ul>
+
+      {(node.classification === 'OUTDATED' || node.classification === 'LEGACY_DEPENDENCY') && (
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          {node.classification === 'OUTDATED' && (
+            <button
+              className="btn btn-success-outline"
+              disabled={busy}
+              onClick={() => handlePanelRealign(node)}
+            >
+              {busy ? 'Working...' : 'Realign Ticket'}
+            </button>
+          )}
+          <button
+            className="btn btn-danger-outline"
+            disabled={busy}
+            onClick={() => handlePanelFlag(node)}
+          >
+            {busy ? 'Working...' : 'Flag in Jira'}
+          </button>
+        </div>
+      )}
+      {feedback && (
+        <div className="subtitle" style={{ marginTop: 6, color: '#006644', fontWeight: 600 }}>
+          {feedback}
+        </div>
+      )}
     </div>
   );
 }

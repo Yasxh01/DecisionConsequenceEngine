@@ -1,3 +1,4 @@
+import api, { route } from '@forge/api';
 import Resolver from '@forge/resolver';
 import { getConfluenceDecisionDiff, listRecentConfluencePages } from './confluenceDiff';
 import { buildExecutionGraph } from './executionGraph';
@@ -7,7 +8,11 @@ import {
   getAllDriftEvents,
   getDriftEventByPage
 } from './storage';
-import { analyzeDecisionDriftAction, flagOutdatedTicketAction } from './rovoActions';
+import {
+  analyzeDecisionDriftAction,
+  flagOutdatedTicketAction,
+  realignTicketAction
+} from './rovoActions';
 
 const resolver = new Resolver();
 
@@ -101,6 +106,62 @@ resolver.define('flagTicket', async (req) => {
 });
 
 /**
+ * Realigns an outdated Jira ticket summary & description by replacing old decision terms with the new term.
+ */
+resolver.define('realignTicket', async (req) => {
+  const { issueKey, currentSummary, newSummary } = req.payload || {};
+  const latest = await getLatestDriftEvent();
+  let targetSummary = newSummary || currentSummary || '';
+  let targetDescription = '';
+
+  const oldTerms = latest?.decision?.exclusiveOldTerms || [];
+  const newTerms = latest?.decision?.exclusiveNewTerms || [];
+  const replacement = newTerms[0] ? newTerms[0].charAt(0).toUpperCase() + newTerms[0].slice(1) : '';
+
+  const replaceTerms = (text) => {
+    if (!text || !replacement) return text;
+    let out = text;
+    for (const oldTerm of oldTerms) {
+      const re = new RegExp(`\\b${oldTerm}\\b`, 'gi');
+      out = out.replace(re, replacement);
+    }
+    return out;
+  };
+
+  if (!newSummary && targetSummary) {
+    targetSummary = replaceTerms(targetSummary);
+  }
+
+  // Fetch current description and replace any stale old decision terms in it too
+  try {
+    const issueRes = await api
+      .asApp()
+      .requestJira(route`/rest/api/3/issue/${issueKey}?fields=description`);
+    if (issueRes.ok) {
+      const issueData = await issueRes.json();
+      const extractText = (node) => {
+        if (!node) return '';
+        if (typeof node === 'string') return node;
+        if (Array.isArray(node)) return node.map(extractText).join(' ');
+        return ((node.text || '') + ' ' + extractText(node.content)).replace(/\s+/g, ' ').trim();
+      };
+      const rawDesc = extractText(issueData.fields?.description);
+      if (rawDesc) {
+        targetDescription = replaceTerms(rawDesc);
+      }
+    }
+  } catch {
+    // Proceed with summary update even if description fetch fails
+  }
+
+  return await realignTicketAction({
+    issueKey,
+    newSummary: targetSummary,
+    newDescription: targetDescription
+  });
+});
+
+/**
  * Batch-flags all OUTDATED and LEGACY_DEPENDENCY tickets in the current report.
  */
 resolver.define('flagAllAtRisk', async (req) => {
@@ -161,4 +222,4 @@ export async function onConfluencePageUpdated(event) {
   }
 }
 
-export { analyzeDecisionDriftAction, flagOutdatedTicketAction };
+export { analyzeDecisionDriftAction, flagOutdatedTicketAction, realignTicketAction };

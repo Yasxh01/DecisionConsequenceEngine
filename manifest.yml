@@ -42,6 +42,7 @@ modules:
       actions:
         - analyze-decision-drift
         - flag-outdated-ticket
+        - realign-jira-ticket
   action:
     - key: analyze-decision-drift
       name: Analyze Decision Drift
@@ -74,6 +75,22 @@ modules:
           required: true
           description: Concise explanation of why this ticket is outdated compared to the
             new Confluence decision.
+    - key: realign-jira-ticket
+      name: Realign Outdated Jira Ticket
+      function: realignTicketFn
+      actionVerb: UPDATE
+      description: Updates an outdated Jira ticket summary to align with the latest Confluence decision and logs an alignment comment.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: The Jira issue key to update (e.g., KAN-2).
+        newSummary:
+          title: Updated Summary
+          type: string
+          required: true
+          description: The updated Jira summary aligned with the new Confluence decision.
   function:
     - key: resolver
       handler: index.handler
@@ -83,6 +100,8 @@ modules:
       handler: index.analyzeDecisionDriftAction
     - key: flagTicketFn
       handler: index.flagOutdatedTicketAction
+    - key: realignTicketFn
+      handler: index.realignTicketAction
 resources:
   - key: main
     path: static/main/build

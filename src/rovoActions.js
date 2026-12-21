@@ -126,3 +126,71 @@ export async function flagOutdatedTicketAction(payload) {
     message: `Posted Decision Drift alert comment on ${issueKey}.`
   };
 }
+
+/**
+ * Rovo & UI Action: Realign an Outdated Jira Ticket summary & description to match the new decision
+ */
+export async function realignTicketAction(payload) {
+  const { issueKey, newSummary, newDescription } = payload || {};
+  if (!issueKey || !newSummary) {
+    return { success: false, error: 'issueKey and newSummary are required' };
+  }
+
+  const fields = { summary: newSummary };
+  if (newDescription) {
+    fields.description = {
+      type: 'doc',
+      version: 1,
+      content: [
+        {
+          type: 'paragraph',
+          content: [{ type: 'text', text: newDescription }]
+        }
+      ]
+    };
+  }
+
+  const updateRes = await api.asApp().requestJira(route`/rest/api/3/issue/${issueKey}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields })
+  });
+
+  if (!updateRes.ok) {
+    const errText = await updateRes.text();
+    return { success: false, error: `Failed to update ${issueKey} (${updateRes.status}): ${errText}` };
+  }
+
+  const latest = await getLatestDriftEvent();
+  const decisionTitle = latest?.decision?.title || 'Confluence Decision';
+
+  await api.asApp().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      body: {
+        type: 'doc',
+        version: 1,
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              {
+                type: 'text',
+                text: `✅ Realigned to "${decisionTitle}" — Summary updated to: "${newSummary}"`,
+                marks: [{ type: 'strong' }]
+              }
+            ]
+          }
+        ]
+      }
+    })
+  });
+
+  return {
+    success: true,
+    issueKey,
+    newSummary,
+    message: `Realigned ${issueKey} to "${newSummary}".`
+  };
+}
